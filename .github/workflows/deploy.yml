@@ -1,4 +1,4 @@
-name: Trigger GitHub Pages deployment
+name: Deploy pyterminal
 
 on:
   push:
@@ -8,12 +8,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: trigger-pages
+  cancel-in-progress: false
+
 jobs:
   trigger:
+    name: Trigger GitHub Pages publishing
     runs-on: ubuntu-latest
 
     steps:
-      - name: Trigger publishing repository
+      - name: Trigger publishing workflow
         env:
           GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
           SOURCE_SHA: ${{ github.sha }}
