@@ -49,6 +49,16 @@ jobs:
           rsync -av --delete \
             --exclude='.git' \
             dist/ pages/
+      
+      # Check push authentication
+      - name: Check deployment authentication
+        working-directory: pages
+        env:
+          GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
+        run: |
+          gh auth setup-git
+          gh auth status
+          git remote -v
 
       # Commit and push
       - name: Publish
