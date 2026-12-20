@@ -34,6 +34,13 @@ jobs:
       - name: Build
         run: bun run build
 
+      # Verify build output
+      - name: Verify build
+        run: |
+          test -f dist/index.html
+          echo "Build output:"
+          du -sh dist/
+
       # Checkout GitHub Pages repository
       - name: Checkout GitHub Pages
         uses: actions/checkout@v4
@@ -42,6 +49,25 @@ jobs:
           ref: master
           token: ${{ secrets.PAGES_DEPLOY_TOKEN }}
           path: pages
+          persist-credentials: true
+
+      # Verify actual deployment token
+      - name: Verify deployment permissions
+        env:
+          GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
+        run: |
+          echo "Authenticated account:"
+          gh api user --jq '.login'
+
+          echo "Target repository:"
+          gh api repos/loosak/loosak.github.io \
+            --jq '{full_name, permissions}'
+
+      # Configure Git authentication
+      - name: Configure Git authentication
+        env:
+          GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
+        run: gh auth setup-git
 
       # Replace published website
       - name: Deploy files
@@ -49,16 +75,6 @@ jobs:
           rsync -av --delete \
             --exclude='.git' \
             dist/ pages/
-      
-      # Check push authentication
-      - name: Check deployment authentication
-        working-directory: pages
-        env:
-          GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
-        run: |
-          gh auth setup-git
-          gh auth status
-          git remote -v
 
       # Commit and push
       - name: Publish
@@ -72,4 +88,6 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "Deploy pyterminal ${{ github.sha }}"
             git push origin master
+          else
+            echo "No changes to deploy."
           fi
