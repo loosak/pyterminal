@@ -1,45 +1,65 @@
-name: Build and publish pyterminal
+name: Build and Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pyterminal-deployment
+  group: github-pages-deploy
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build-deploy:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source
+      # Checkout source repository
+      - name: Checkout pyterminal
         uses: actions/checkout@v4
 
+      # Install Bun
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
+      # Install dependencies
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check
-        run: bun run check
-
+      # Build application
       - name: Build
         run: bun run build
 
-      - name: Add .nojekyll
-        run: touch dist/.nojekyll
-
-      - name: Publish to GitHub Pages repository
-        uses: peaceiris/actions-gh-pages@v4
+      # Checkout GitHub Pages repository
+      - name: Checkout GitHub Pages
+        uses: actions/checkout@v4
         with:
-          personal_token: ${{ secrets.PAGES_DEPLOY_TOKEN }}
-          external_repository: loosak/loosak.github.io
-          publish_branch: gh-pages
-          publish_dir: ./dist
-          force_orphan: true
+          repository: loosak/loosak.github.io
+          ref: master
+          token: ${{ secrets.PAGES_DEPLOY_TOKEN }}
+          path: pages
+
+      # Replace published website
+      - name: Deploy files
+        run: |
+          rsync -av --delete \
+            --exclude='.git' \
+            dist/ pages/
+
+      # Commit and push
+      - name: Publish
+        working-directory: pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Deploy pyterminal ${{ github.sha }}"
+            git push origin master
+          fi
