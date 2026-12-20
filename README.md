@@ -112,4 +112,3 @@ python.interrupt();                                // stop what is running
 - Needs a browser with module workers, `OffscreenCanvas` and WebAssembly (current Chrome, Edge, Firefox, Safari).
 - The first use of a package (numpy, pygame-ce) needs network access to jsDelivr unless you mirror the wheels (`packageBaseUrl`).
 
-blalalal
