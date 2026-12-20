@@ -111,5 +111,3 @@ python.interrupt();                                // stop what is running
 - Windows are moved and resized with mouse or touch only, not the keyboard.
 - Needs a browser with module workers, `OffscreenCanvas` and WebAssembly (current Chrome, Edge, Firefox, Safari).
 - The first use of a package (numpy, pygame-ce) needs network access to jsDelivr unless you mirror the wheels (`packageBaseUrl`).
-
-deploy
