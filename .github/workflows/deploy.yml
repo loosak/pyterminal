@@ -1,0 +1,24 @@
+name: Trigger GitHub Pages deployment
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Trigger publishing repository
+        env:
+          GH_TOKEN: ${{ secrets.PAGES_DEPLOY_TOKEN }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          gh workflow run deploy-pyterminal.yml \
+            --repo loosak/loosak.github.io \
+            --ref main \
+            -f source_sha="$SOURCE_SHA"
