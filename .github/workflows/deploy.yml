@@ -20,5 +20,5 @@ jobs:
         run: |
           gh workflow run deploy-pyterminal.yml \
             --repo loosak/loosak.github.io \
-            --ref main \
+            --ref master \
             -f source_sha="$SOURCE_SHA"
