@@ -1,6 +1,6 @@
 {
   "name": "python-runtime",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Pyodide in a Web Worker as a reactive Svelte 5 object: REPL lines, whole programs, completion, pygame canvas.",
   "private": true,
   "type": "module",
@@ -11,6 +11,10 @@
       "types": "./index.ts",
       "svelte": "./index.ts",
       "default": "./index.ts"
+    },
+    "./pyodide": {
+      "types": "./pyodide-setup.ts",
+      "default": "./pyodide-setup.ts"
     },
     "./protocol": {
       "types": "./protocol.ts",

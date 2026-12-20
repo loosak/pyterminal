@@ -14,6 +14,13 @@ export interface PythonStatus {
  */
 export interface PythonOptions {
   /**
+   * Where the interpreter runs. `'worker'` (default): in a Web Worker, so the page never blocks and
+   * `interrupt()` can stop running code. `'main'`: on the page's own thread, for code that needs a real
+   * DOM (pygame with the real canvas, input events, audio): it blocks the page while Python runs and a
+   * running program cannot be interrupted from the UI. The API is the same either way.
+   */
+  mode?: 'worker' | 'main';
+  /**
    * Where the Pyodide runtime (pyodide.asm.mjs, .wasm, stdlib, lock file) is fetched from.
    * Absolute URL, or a path such as `/pyodide/` (resolved against the worker's own URL).
    * Default: the jsDelivr copy of the same version as the installed `pyodide` package.

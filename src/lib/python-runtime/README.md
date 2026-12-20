@@ -1,5 +1,31 @@
 # python-runtime
 
+```ts
+import { createPython } from './python-runtime';
+
+const python = createPython();                      // Pyodide in a Web Worker; boots on first use
+await python.run('x = 40');                         // one REPL line, as typed at >>>
+const r = await python.exec('print(x + 2)', 'a.py');   // a whole program, same namespace
+// r = { status: 'ok', text: '' }; stdout arrives via python.subscribe(e => ...)
+python.status.state;                                // 'loading' | 'ready' | 'busy' | 'error'   (reactive in Svelte)
+python.interrupt();                                 // stop what is running
+```
+
+Main thread instead of the worker (the alternative, for pygame with a real canvas, DOM events, audio):
+
+```ts
+const python = createPython({ mode: 'main' });      // same API; the page blocks while Python runs, no real interrupt()
+```
+
+Without any runtime object, for when you want a plain `PyodideInterface` (same local-runtime / packages / canvas options):
+
+```ts
+import { setupPyodide } from './python-runtime/pyodide';   // imports `pyodide`; the main entry does not
+
+const pyodide = await setupPyodide({ indexURL: '/pyodide/', packages: ['numpy'], canvas: document.querySelector('canvas') });
+pyodide.runPython('import numpy as np; print(np.arange(3))');   // runs on the main thread: it blocks the page while it runs
+```
+
 A [Pyodide](https://pyodide.org) interpreter in a Web Worker, as a reactive Svelte 5 object. One instance
 can be shared by any number of components (terminal, code editor, variable inspector, ...): they all see the
 same namespace (`__main__`), and the UI never blocks.
@@ -89,12 +115,28 @@ python.dispose();       // stop the worker for good
 | `packages` | `[]` | Preloaded while booting. Imports are loaded on demand anyway, with `info` events for progress |
 | `files` | `{}` | `path -> text`, written to `/home/pyodide`. `.py` files are importable, and importing one loads the packages it imports. Nested paths work (`'pkg/mod.py'`) |
 | `env` | `{ MPLBACKEND: 'AGG' }` | Environment variables (`os.environ`); `AGG` is needed because the default matplotlib backend wants a `document` |
+| `mode` | `'worker'` | `'worker'`: Web Worker, UI never blocks, `interrupt()` works. `'main'`: the page's own thread, see below |
 | `canvas` | `{ width: 640, height: 480 }` | Size of the pygame canvas, or `false` for none (then `python.canvas` stays `null`) |
 
 To serve the runtime from your own origin (avoids a cross-origin `import()` that some networks block), copy
 `pyodide.asm.mjs`, `pyodide.asm.wasm`, `python_stdlib.zip` and `pyodide-lock.json` from
 `node_modules/pyodide/` into `public/pyodide/` and pass `indexURL: '/pyodide/'` (with a base path:
 `` `${import.meta.env.BASE_URL}pyodide/` ``).
+
+## Worker or main thread
+
+The Web Worker is the default and the right choice for almost everything. `mode: 'main'` runs the same
+interpreter (same `run` / `exec` / `complete` / `subscribe` / `host` API, so terminal and editor work with either)
+on the page's own thread, for code that needs the real DOM: pygame events and audio, `from js import document`,
+libraries that want `window`. The price:
+
+- the page freezes while Python runs (a `while True` loop hangs the tab), `canInterrupt` is `false`, and `interrupt()`
+  can only reset the interpreter (reachable only from async code that yields);
+- `python.canvas` is handed to pygame as the element itself, not as an `OffscreenCanvas`;
+- the `pyodide` package is loaded lazily, as its own chunk, only when a main-mode runtime boots.
+
+Both modes share one implementation (`repl.ts`); `repl.worker.ts` is only the Comlink wrapper around it.
+`setupPyodide()` (`python-runtime/pyodide`) is the shared boot helper and works in either place.
 
 ## Behaviour
 
@@ -105,7 +147,7 @@ To serve the runtime from your own origin (avoids a cross-origin `import()` that
   A Python exception is not a rejection: `exec` and `run` resolve with `status: 'error'` and the traceback.
 - `exec` emits `exec-start` / `exec-end` around the program, which lets a terminal step aside from its prompt.
 - Each `createPython()` is an independent interpreter (own worker, own namespace, own canvas).
-- Not supported: interrupting running code (needs `SharedArrayBuffer` + COOP/COEP), `input()`, audio, and DOM
+- Not supported: `input()`, audio, and DOM
   input events on the canvas (a worker has no DOM; forward them from the main thread if a demo needs them).
 
 ## Files
@@ -116,10 +158,12 @@ To serve the runtime from your own origin (avoids a cross-origin `import()` that
 | `python.svelte.ts` | main thread | `PythonRuntime`: owns the worker and canvas, serializes calls, reactive `status` / `canvas` |
 | `protocol.ts` | both | Types only: `PythonOptions`, the RPC contract (`ReplApi`, `ReplEvents`), `PythonEvent`, results |
 | `repl.worker.ts` | worker | `ReplWorker` class, exposed with [Comlink](https://github.com/GoogleChromeLabs/comlink) |
-| `python-worker.ts` | worker | `setupPyodide()` without `document`, the worker DOM shim for pygame, `writeFiles()` |
+| `pyodide-setup.ts` | both | `setupPyodide()` (main thread or worker; also `python-runtime/pyodide`), the worker DOM shim for pygame, `writeFiles()` |
 | `repl.py` | worker | `PyodideConsole` glue, loaded with `?raw` into a private namespace so `__main__` stays clean |
 
-Only the two worker files import `pyodide`, so the main bundle does not contain it.
+Only `repl.worker.ts` and `pyodide-setup.ts` import `pyodide`, and `index.ts` does not import either, so the main bundle does not contain it.
+`setupPyodide` is the same code in both places: in a worker it installs the SDL page shim and forces matplotlib's Agg backend; on the main
+thread it takes an ordinary `<canvas>` as is and leaves matplotlib alone.
 
 ## Worker RPC
 
@@ -139,7 +183,7 @@ const { status, text } = await api.exec(source, 'main.py');
 - A Pyodide fatal error never answers the call that caused it; the worker reports it with `events.fatal`, and
   the runtime rejects the calls in flight.
 - pygame draws to an `OffscreenCanvas` transferred to the worker. Emscripten's SDL backend expects a page, so
-  `python-worker.ts` installs a tiny `screen`/`document` shim (only when there is a canvas, and after Pyodide
+  `pyodide-setup.ts` installs a tiny `screen`/`document` shim (only when there is a canvas, and after Pyodide
   has loaded): the screen size, `#canvas` lookup, `canvas.style`, `getBoundingClientRect`, `document.title`.
 
 ## Stopping running code

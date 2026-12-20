@@ -23,6 +23,7 @@
  */
 import * as Comlink from 'comlink';
 import { browserHost, hostShape, type HostApi } from './host';
+import type { Repl } from './repl';
 import type {
   Completions,
   PythonEvent,
@@ -48,8 +49,9 @@ export class PythonStopped extends Error {
 }
 
 interface Session {
-  worker: Worker;
-  api: Comlink.Remote<ReplApi>;
+  /** Ends the worker (or, on the main thread, just lets go of the interpreter). */
+  close(): void;
+  api: Pick<ReplApi, 'run' | 'exec' | 'complete' | 'discardInput'>;
   /** Resolves with the banner once the interpreter accepts input. */
   ready: Promise<string>;
   /** Rejects when this interpreter is replaced or dies, so no call waits for an answer that will not come. */
@@ -138,7 +140,9 @@ export class PythonRuntime {
    * `Cross-Origin-Embedder-Policy: require-corp`). Without it `interrupt()` restarts the interpreter instead.
    */
   get canInterrupt() {
-    return typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true;
+    return (
+      this.#options.mode !== 'main' && typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true
+    );
   }
 
   /**
@@ -169,7 +173,7 @@ export class PythonRuntime {
     const old = this.#session;
     this.#session = undefined; // from here on, whatever the old interpreter reports is ignored
     old?.stop(new PythonStopped('The interpreter was reset', 'reset'));
-    old?.worker.terminate();
+    old?.close();
     clearTimeout(this.#busyTimer);
     this.#running = 0;
     this.#interrupted = false;
@@ -192,7 +196,7 @@ export class PythonRuntime {
    */
   dispose() {
     this.#session?.stop(new PythonStopped('The runtime was disposed', 'reset'));
-    this.#session?.worker.terminate();
+    this.#session?.close();
     this.#session = undefined;
     this.#running = 0;
     this.#banner = undefined;
@@ -207,7 +211,7 @@ export class PythonRuntime {
   }
 
   #spawn(): Session {
-    const { canvas: canvasOption, host: hostOption, ...plainOptions } = this.#options; // functions cannot be sent
+    const { canvas: canvasOption, host: hostOption, mode, ...plainOptions } = this.#options; // functions cannot be sent
     const host: HostApi | undefined = hostOption === false ? undefined : (hostOption ?? browserHost);
     let canvas: HTMLCanvasElement | null = null;
     if (canvasOption !== false) {
@@ -216,12 +220,38 @@ export class PythonRuntime {
       canvas.height = canvasOption?.height ?? 480;
     }
     this.#interruptBuffer = this.canInterrupt ? new Int32Array(new SharedArrayBuffer(4)) : undefined;
-    const worker = new Worker(new URL('./repl.worker.ts', import.meta.url), { type: 'module' });
+    const inWorker = mode !== 'main';
+    const worker = inWorker ? new Worker(new URL('./repl.worker.ts', import.meta.url), { type: 'module' }) : undefined;
 
     let stop!: (error: PythonStopped) => void;
     const gone = new Promise<never>((_, reject) => (stop = reject));
     gone.catch(() => {}); // only the races below are meant to see it
-    const session = { worker, api: Comlink.wrap<ReplApi>(worker), gone, stop } as Session;
+    const session = { gone, stop } as Session;
+    // Main-thread mode loads the interpreter code (and `pyodide`) only when asked for.
+    let local: Promise<Repl> | undefined;
+    let remote: Comlink.Remote<ReplApi> | undefined;
+    if (worker) {
+      remote = Comlink.wrap<ReplApi>(worker);
+      session.api = remote;
+      session.close = () => worker.terminate();
+    } else {
+      let rejection: ((e: PromiseRejectionEvent) => void) | undefined;
+      local = import('./repl').then(({ Repl }) => {
+        const repl = new Repl();
+        rejection = (e) => {
+          if (this.#session === session) repl.handleRejection(e);
+        };
+        window.addEventListener('unhandledrejection', rejection);
+        return repl;
+      });
+      local.catch(() => {});
+      const via = <K extends keyof ReplApi>(name: K) => (async (...args: unknown[]) => {
+        const repl = await local!;
+        return (repl[name] as (...a: unknown[]) => unknown)(...args);
+      }) as ReplApi[K];
+      session.api = { run: via('run'), exec: via('exec'), complete: via('complete'), discardInput: via('discardInput') };
+      session.close = () => void local!.then(() => rejection && window.removeEventListener('unhandledrejection', rejection));
+    }
 
     this.#session = session;
     this.#banner = undefined;
@@ -249,21 +279,26 @@ export class PythonRuntime {
       }),
       fatal: current((message: string) => this.#fail(message)),
     };
-    worker.onerror = current((e: ErrorEvent) => this.#fail(e.message || 'worker error'));
+    if (worker) worker.onerror = current((e: ErrorEvent) => this.#fail(e.message || 'worker error'));
 
     // OffscreenCanvas lets pygame draw from inside the worker.
-    const offscreen = canvas?.transferControlToOffscreen() ?? null;
-    session.ready = Promise.race([
-      session.api.init(
-        offscreen ? Comlink.transfer(offscreen, [offscreen]) : null,
-        Comlink.proxy(events),
-        plainOptions,
-        this.#interruptBuffer ?? null,
-        host ? hostShape(host) : null,
-        host ? Comlink.proxy(host) : null,
-      ),
-      gone,
-    ]).then(
+    // On the main thread the interpreter gets the element itself and plain functions.
+    const init = remote
+      ? (() => {
+          const offscreen = canvas?.transferControlToOffscreen() ?? null;
+          return remote.init(
+            offscreen ? Comlink.transfer(offscreen, [offscreen]) : null,
+            Comlink.proxy(events),
+            plainOptions,
+            this.#interruptBuffer ?? null,
+            host ? hostShape(host) : null,
+            host ? Comlink.proxy(host) : null,
+          );
+        })()
+      : local!.then((repl) =>
+          repl.init(canvas, events, plainOptions, null, host ? hostShape(host) : null, host ?? null),
+        );
+    session.ready = Promise.race([init, gone]).then(
       (banner) => {
         if (this.#session === session) {
           this.#banner = banner;
