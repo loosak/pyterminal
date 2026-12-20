@@ -156,6 +156,7 @@ print('drew', N, 'squares')
 <div class="app">
   <header>
     <h1>pyodide <span>editor</span></h1>
+    <span class="version" title="pyterminal version {__APP_VERSION__}">v{__APP_VERSION__}</span>
     <div class="spacer"></div>
     <div class="status" data-state={status.state} role="status">{status.text}</div>
     <button type="button" class={['toggle', open && 'on']} aria-pressed={open} aria-controls="editor-window" onclick={toggle}>
@@ -293,6 +294,11 @@ print('drew', N, 'squares')
     flex: 1;
   }
 
+  .version {
+    color: var(--text-dim, #8b949e);
+    font: 11px/1 var(--mono);
+    white-space: nowrap;
+  }
   .status {
     max-width: 32ch;
     overflow: hidden;
