@@ -27,6 +27,22 @@ jobs:
           ref: ${{ inputs.source_sha }}
           path: source
 
+      - name: Verify source checkout
+        working-directory: source
+        run: |
+          echo "Repository:"
+          git remote -v
+
+          echo "Checked-out commit:"
+          git rev-parse HEAD
+
+          echo "App0.svelte:"
+          if [ -f src/App0.svelte ]; then
+            echo "FOUND in pyterminal"
+          else
+            echo "NOT FOUND in pyterminal"
+          fi
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
