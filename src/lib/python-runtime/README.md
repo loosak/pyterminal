@@ -155,3 +155,34 @@ const { status, text } = await api.exec(source, 'main.py');
 Isolation needs two response headers on the page (and its worker): `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`. `vite.config.ts` sets them for `vite` and `vite preview`; a static host has to be configured.
 Everything the page loads from another origin must then allow it (jsDelivr does, so the CDN wheels still work).
+
+## Page APIs from Python: the `host` module
+
+Python runs in a worker, so it has no `window`, `document`, `localStorage` or clipboard (`from js import navigator` is the
+worker's navigator). The `host` module forwards a fixed set of calls to the main thread:
+
+```python
+from host import clipboard, storage, alert, confirm, prompt, download, page
+
+await clipboard.write('copied')           # system clipboard (the page must be focused; the browser may ask)
+text = await clipboard.read()
+await storage.set('score', '42')          # localStorage, under the "py." prefix; strings only
+await storage.get('score')                # '42', or None
+await storage.keys(); await storage.remove('score'); await storage.clear()
+await alert('hi'); ok = await confirm('sure?'); name = await prompt('name?', 'bob')
+download('out.txt', 'text')               # or bytes: download('img.png', data, 'image/png')
+(await page())['language']                # {'url', 'title', 'language', 'languages', 'touch'}
+```
+
+Every call answers with a Promise, so `await` it where you need the result (top-level `await` works at the prompt and in `exec`);
+without `await` the call still happens. Arguments are plain data (str, numbers, bool, None, list, dict, bytes); results come back
+as `None`, `str`, `list`, `dict`. A refusal from the browser is an exception at the `await`.
+
+The set is `browserHost` in `host.ts`. Replace or extend it with the `host` option; the functions run on the main thread, so they
+can reach your app:
+
+```ts
+createPython({ host: { ...browserHost, app: { setTitle: (t: string) => (document.title = t) } } });  // from host import app
+createPython({ host: false });                                                                      // no bridge
+```
+

@@ -81,5 +81,3 @@ The REPL handles one input at a time, so a demo should be bounded (or return on 
 - Code that is already running cannot be interrupted (that needs `SharedArrayBuffer` + COOP/COEP);
   keystrokes typed meanwhile are queued and replayed.
 - `input()` is not wired up.
-
-blalal

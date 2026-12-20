@@ -13,3 +13,5 @@ export type {
   RunResult,
   RunStatus,
 } from './protocol';
+export { browserHost, STORAGE_PREFIX } from './host';
+export type { HostApi, HostFn } from './host';

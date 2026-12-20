@@ -10,6 +10,7 @@ import type {
   RunResult,
   RunStatus,
 } from './protocol';
+import type { HostApi, HostShape } from './host';
 import { cdnIndexURL, resolveBaseURL, setupPyodide, writeFiles } from './python-worker';
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -23,6 +24,34 @@ function moduleSources(files: Record<string, string>) {
     modules.set(name, [...(modules.get(name) ?? []), source]);
   }
   return modules;
+}
+
+// Python objects arrive as PyProxies, which cannot be sent to the main thread: convert them to plain data first.
+const plain = (arg: any) => {
+  if (!arg || typeof arg !== 'object' || typeof arg.toJs !== 'function') return arg;
+  return arg.toJs({ dict_converter: Object.fromEntries }); // Pyodide destroys the proxy itself once the call returns
+};
+
+/** The `host` module: the shape's functions, each forwarding to the main thread and answering with a Promise. */
+function buildHost(
+  pyodide: PyodideInterface,
+  shape: HostShape,
+  remote: Comlink.Remote<HostApi>,
+  path: string[] = [],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, child] of Object.entries(shape)) {
+    const here = [...path, name];
+    out[name] = child
+      ? buildHost(pyodide, child, remote, here)
+      : async (...args: unknown[]) => {
+          const call = here.reduce((o: any, key) => o[key], remote) as (...a: unknown[]) => Promise<unknown>;
+          const value = await call(...args.map(plain));
+          // null would reach Python as `jsnull`, objects and arrays as JS proxies: hand over None, dict and list.
+          return value === null || value === undefined ? undefined : pyodide.toPy(value);
+        };
+  }
+  return out;
 }
 
 /** The functions defined by repl.py. */
@@ -68,6 +97,8 @@ class ReplWorker implements ReplApi {
     events: Comlink.Remote<ReplEvents>,
     options: PythonOptions = {},
     interruptBuffer?: Int32Array | null,
+    hostShape?: HostShape | null,
+    hostApi?: HostApi | null,
   ): Promise<string> {
     return this.#serial(async () => {
       this.#events = events;
@@ -103,6 +134,8 @@ class ReplWorker implements ReplApi {
           this.#track(events.stderr(data));
         },
       });
+
+      if (hostShape && hostApi) pyodide.registerJsModule('host', buildHost(pyodide, hostShape, hostApi as unknown as Comlink.Remote<HostApi>));
 
       const ns = pyodide.toPy({});
       pyodide.runPython(glue, { globals: ns });

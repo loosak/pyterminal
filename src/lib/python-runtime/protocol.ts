@@ -1,3 +1,5 @@
+import type { HostApi, HostShape } from './host';
+
 export type RunStatus = 'incomplete' | 'ok' | 'result' | 'error';
 
 /** State of the interpreter (see python.svelte.ts), for a header or status bar. */
@@ -43,6 +45,12 @@ export interface PythonOptions {
    * none. With a canvas, `python.canvas` is the element to put in the page.
    */
   canvas?: false | { width?: number; height?: number };
+  /**
+   * What Python may ask the page to do, as the `host` module (clipboard, localStorage, alert, downloads, ...).
+   * Default: `browserHost` (see host.ts). `false` leaves the module out. Unlike the rest of the options this holds
+   * functions, so it stays on the main thread; only its shape is sent to the worker.
+   */
+  host?: HostApi | false;
 }
 
 export interface RunResult {
@@ -69,6 +77,9 @@ export interface ReplApi {
     options: PythonOptions,
     /** Shared memory the main thread writes `2` to in order to raise KeyboardInterrupt (only when cross-origin isolated). */
     interruptBuffer?: Int32Array | null,
+    /** The names in the `host` module, and the main-thread object that answers them (a Comlink proxy). */
+    hostShape?: HostShape | null,
+    hostApi?: HostApi | null,
   ): Promise<string>;
   /** Run one line typed at the prompt (PyodideConsole: multi-line blocks, result echo). */
   run(line: string): Promise<RunResult>;

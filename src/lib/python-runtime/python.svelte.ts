@@ -22,6 +22,7 @@
  * Svelte 5 is needed for the `$state` fields; this file is compiled by vite-plugin-svelte (.svelte.ts).
  */
 import * as Comlink from 'comlink';
+import { browserHost, hostShape, type HostApi } from './host';
 import type {
   Completions,
   PythonEvent,
@@ -206,7 +207,8 @@ export class PythonRuntime {
   }
 
   #spawn(): Session {
-    const { canvas: canvasOption } = this.#options;
+    const { canvas: canvasOption, host: hostOption, ...plainOptions } = this.#options; // functions cannot be sent
+    const host: HostApi | undefined = hostOption === false ? undefined : (hostOption ?? browserHost);
     let canvas: HTMLCanvasElement | null = null;
     if (canvasOption !== false) {
       canvas = document.createElement('canvas');
@@ -255,8 +257,10 @@ export class PythonRuntime {
       session.api.init(
         offscreen ? Comlink.transfer(offscreen, [offscreen]) : null,
         Comlink.proxy(events),
-        this.#options,
+        plainOptions,
         this.#interruptBuffer ?? null,
+        host ? hostShape(host) : null,
+        host ? Comlink.proxy(host) : null,
       ),
       gone,
     ]).then(
